@@ -26,7 +26,7 @@ jobs:
       - name: Fetch Dependabot metadata
         id: metadata
         if: github.event_name == 'pull_request'
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        uses: dependabot/fetch-metadata@v3.1.0
 
       # 人が approve した PR は、必須チェックが無ければその場でマージしてよい（今までの挙動）。
       # 公開リポでは誰でも approve を出せるので、書き込み権限のある人の approve だけを数える。
