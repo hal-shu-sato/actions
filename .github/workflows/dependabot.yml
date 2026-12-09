@@ -28,15 +28,23 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
+      # 人が approve した PR は、必須チェックが無ければその場でマージしてよい（今までの挙動）。
+      - name: Enable auto-merge on approval
+        if: github.event_name == 'pull_request_review' && github.event.review.state == 'approved'
+        env:
+          ASSIGNEE: ${{ github.event.review.user.login }}
+        run: |
+          gh pr edit --add-assignee "$ASSIGNEE" "$PR_URL"
+          gh pr merge --auto --merge "$PR_URL"
+
       # update-type はグループ内でいちばん大きい変更。major が 1 つでも混ざれば対象外になる。
       # Dependabot 以外のコミットが乗った PR では空になるので、それも対象外になる。
-      - name: Enable auto-merge
+      - name: Enable auto-merge for minor updates
         if: >-
-          (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') ||
-          (github.event_name == 'pull_request' && inputs.auto-merge == 'minor' &&
-           contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'), steps.metadata.outputs.update-type))
+          github.event_name == 'pull_request' && inputs.auto-merge == 'minor' &&
+          contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'), steps.metadata.outputs.update-type)
         env:
-          ASSIGNEE: ${{ github.event.review.user.login || github.repository_owner }}
+          ASSIGNEE: ${{ github.repository_owner }}
           PR_ID: ${{ github.event.pull_request.node_id }}
         # gh pr merge --auto は、必須チェックが無く CLEAN な PR をその場でマージしてしまう。
         # mutation を直接呼べば、その場合は "clean status" のエラーで止まる。
