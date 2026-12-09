@@ -1,0 +1,50 @@
+name: Dependabot
+
+on:
+  workflow_call:
+    inputs:
+      auto-merge:
+        description: >-
+          approved: 人が approve した PR だけ auto-merge する。
+          minor: それに加えて、patch と minor の更新は approve なしで auto-merge する。
+          minor は、デフォルトブランチに必須ステータスチェックを張ったリポでだけ使う。
+        type: string
+        default: approved
+
+jobs:
+  auto-merge:
+    name: Dependabot auto-merge
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        if: github.event_name == 'pull_request'
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # update-type はグループ内でいちばん大きい変更。major が 1 つでも混ざれば対象外になる。
+      # Dependabot 以外のコミットが乗った PR では空になるので、それも対象外になる。
+      - name: Enable auto-merge
+        if: >-
+          (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') ||
+          (github.event_name == 'pull_request' && inputs.auto-merge == 'minor' &&
+           contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'), steps.metadata.outputs.update-type))
+        env:
+          ASSIGNEE: ${{ github.event.review.user.login || github.repository_owner }}
+          PR_ID: ${{ github.event.pull_request.node_id }}
+        # gh pr merge --auto は、必須チェックが無く CLEAN な PR をその場でマージしてしまう。
+        # mutation を直接呼べば、その場合は "clean status" のエラーで止まる。
+        run: |
+          gh pr edit --add-assignee "$ASSIGNEE" "$PR_URL"
+          gh api graphql -f id="$PR_ID" -f query='
+            mutation($id: ID!) {
+              enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: MERGE }) {
+                clientMutationId
+              }
+            }'
