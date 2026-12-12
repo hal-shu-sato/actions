@@ -1,0 +1,26 @@
+name: Next.js smoke test
+description: >-
+  Starts an app that `next build` already built, opens every prerendered page and
+  the given extra paths in the runner's Chrome, and fails on uncaught exceptions
+  and same-origin HTTP errors.
+inputs:
+  working-directory:
+    description: Directory that holds the built `.next`.
+    default: .
+  paths:
+    description: Extra paths to open, separated by spaces (dynamic routes, query strings).
+    default: ''
+runs:
+  using: composite
+  steps:
+    - run: npm ci --no-audit --no-fund
+      shell: bash
+      working-directory: ${{ github.action_path }}
+    - run: |
+        node_modules/.bin/next start -p 3000 > "$RUNNER_TEMP/next-start.log" 2>&1 &
+        for _ in $(seq 30); do curl -s -o /dev/null http://localhost:3000 && break; sleep 1; done
+        node "$GITHUB_ACTION_PATH/smoke.mjs" || { echo '--- next start log'; cat "$RUNNER_TEMP/next-start.log"; exit 1; }
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SMOKE_PATHS: ${{ inputs.paths }}
