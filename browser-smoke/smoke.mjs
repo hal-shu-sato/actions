@@ -1,11 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const base = 'http://localhost:3000';
+const base = (process.env.SMOKE_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
 // /_vercel/ は Vercel の配信基盤が出すもので（Analytics など）、next start には無い。外と同じに扱う
 const isApp = (url) => url.startsWith(base) && !url.startsWith(`${base}/_vercel/`);
 const extra = (process.env.SMOKE_PATHS ?? '').split(/\s+/).filter(Boolean);
-const { routes } = JSON.parse(readFileSync('.next/prerender-manifest.json', 'utf8'));
+// Next.js 以外（Vite の SPA など）には manifest が無い。そのときは paths だけを開く
+const manifest = '.next/prerender-manifest.json';
+const { routes } = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : { routes: {} };
 const paths = [
   ...Object.keys(routes).filter((p) => !p.startsWith('/_') && routes[p].routeType !== 'route'),
   ...extra,

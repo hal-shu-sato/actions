@@ -1,0 +1,38 @@
+name: Browser smoke test
+description: >-
+  Starts an app that is already built, opens its pages in the runner's Chrome, and
+  fails on uncaught exceptions and same-origin HTTP errors. For a Next.js build it
+  opens every prerendered page plus the given paths; for anything else, the given paths.
+inputs:
+  working-directory:
+    description: Directory to start the app in.
+    default: .
+  start:
+    description: >-
+      Command that serves the built app. When empty, runs `next start` if `.next` exists
+      and otherwise assumes an earlier step already started the app.
+    default: ''
+  url:
+    description: Origin the app listens on.
+    default: http://localhost:3000
+  paths:
+    description: Extra paths to open, separated by spaces (dynamic routes, query strings).
+    default: ''
+runs:
+  using: composite
+  steps:
+    - run: npm ci --no-audit --no-fund
+      shell: bash
+      working-directory: ${{ github.action_path }}
+    - run: |
+        # 空文字の input は既定値に置き換わることがあるので、「起動しない」は空ではなく .next の有無で決める
+        if [ -z "$SMOKE_START" ] && [ -d .next ]; then SMOKE_START='node_modules/.bin/next start -p 3000'; fi
+        if [ -n "$SMOKE_START" ]; then bash -c "$SMOKE_START" > "$RUNNER_TEMP/smoke-start.log" 2>&1 & fi
+        for _ in $(seq 60); do curl -s -o /dev/null "$SMOKE_BASE_URL" && break; sleep 1; done
+        node "$GITHUB_ACTION_PATH/smoke.mjs" || { echo '--- start log'; cat "$RUNNER_TEMP/smoke-start.log" 2>/dev/null; exit 1; }
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SMOKE_START: ${{ inputs.start }}
+        SMOKE_BASE_URL: ${{ inputs.url }}
+        SMOKE_PATHS: ${{ inputs.paths }}
