@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const base = 'http://localhost:3000';
+// /_vercel/ は Vercel の配信基盤が出すもので（Analytics など）、next start には無い。外と同じに扱う
+const isApp = (url) => url.startsWith(base) && !url.startsWith(`${base}/_vercel/`);
 const extra = (process.env.SMOKE_PATHS ?? '').split(/\s+/).filter(Boolean);
 const { routes } = JSON.parse(readFileSync('.next/prerender-manifest.json', 'utf8'));
 const paths = [
@@ -17,7 +19,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const context = await browser.newContext();
 // CI から本番の API や WebSocket を叩かない。外の通信はアプリ側で失敗として扱われる前提
 await context.route('**', (route) =>
-  route.request().url().startsWith(base) ? route.continue() : route.abort(),
+  isApp(route.request().url()) ? route.continue() : route.abort(),
 );
 
 let failed = false;
@@ -26,10 +28,10 @@ for (const path of paths) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('response', (r) => {
-    if (r.url().startsWith(base) && r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`);
+    if (isApp(r.url()) && r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`);
   });
   page.on('requestfailed', (r) => {
-    if (r.url().startsWith(base)) errors.push(`request failed: ${r.url()}`);
+    if (isApp(r.url())) errors.push(`request failed: ${r.url()}`);
   });
   // console.error では落とさない。通信の失敗などをアプリが意図して出しているため
   page.on('console', (m) => m.type() === 'error' && console.log(`  (console.error) ${path}: ${m.text()}`));
