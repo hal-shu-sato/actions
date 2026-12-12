@@ -18,6 +18,19 @@ GitHub Actions
     paths: /items/smoke /write?debug=true # 動的ルートやクエリつきのパス
 ```
 
+Next.js 以外（Vite の SPA や Workers）でも使える。`start` に起動コマンドを、`url` にそのオリジンを渡す。`.next` が無いときは `paths` だけを開く。
+
+```yaml
+- run: pnpm build
+- uses: hal-shu-sato/actions/next-smoke@main
+  with:
+    start: node_modules/.bin/vite preview --port 4173 --strictPort
+    url: http://localhost:4173
+    paths: /
+```
+
+前のステップで起動して、データを作ってから開きたいときは `start` を渡さない（`.next` が無ければ起動しない）。
+
 捕まえないもの:
 
 - 操作しないと出ない例外と、読み込みから 2 秒より後の例外
