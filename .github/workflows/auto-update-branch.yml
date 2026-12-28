@@ -9,15 +9,15 @@ jobs:
     # fork の PR では GITHUB_TOKEN が読み取り専用になり、更新も承認もできない。
     if: ${{ !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 35
     permissions:
       actions: write
       contents: write
       pull-requests: write
-    # 毎回すべての PR を見るので、待機中の run が新しい run に置き換えられても、更新されない PR は出ない。
+    # 列は1リポに1本だけにする。毎回一覧を取り直すので、待機中の run が新しい run に置き換えられても、漏れる PR は出ない。
     concurrency: auto-update-branch
     steps:
-      - name: Update the branches of auto-merge pull requests
+      - name: Update auto-merge pull requests one at a time
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -25,47 +25,80 @@ jobs:
           BASE: ${{ github.base_ref || github.ref_name }}
         run: |
           failed=0
+          # 飛ばす PR は番号でなくコミットで覚える。直して push された PR は、同じ run の中で列に戻る。
+          # 最初の "" は jq の IN() を空にしないための値。
+          skip='""'
+          current=
+          errors=0
 
-          # fork の PR は除く。含めると、外部の人が書いたコードの実行まで承認してしまう。
-          list_prs() {
-            gh pr list --base "$BASE" --limit 100 \
-              --json id,headRefOid,isCrossRepository,mergeStateStatus,autoMergeRequest \
-              --jq '[.[] | select(.autoMergeRequest and (.isCrossRepository | not))]'
-          }
-
-          # ベースが進んだ直後は、GitHub が計算を終えるまで mergeStateStatus が UNKNOWN になる。
-          for _ in {1..6}; do
-            prs=$(list_prs)
-            jq -e 'any(.[]; .mergeStateStatus == "UNKNOWN")' <<< "$prs" > /dev/null || break
-            sleep 5
-          done
-
-          # 必須チェックが失敗や実行待ちの PR も、ベースより遅れていれば BLOCKED ではなく BEHIND になるので、
-          # compare で遅れを調べる必要はない。
-          # gh pr update-branch は1回に1本しか更新できないので、1つの mutation にまとめる。
-          mutation=$(jq -r '
-            map(select(.mergeStateStatus == "BEHIND"))
-            | to_entries
-            | map("p\(.key): updatePullRequestBranch(input: { pullRequestId: \"\(.value.id)\", expectedHeadOid: \"\(.value.headRefOid)\" }) { pullRequest { url } }")
-            | if length > 0 then "mutation { \(join(" ")) }" else "" end' <<< "$prs")
-          if [ -n "$mutation" ]; then
-            gh api graphql -f query="$mutation" || failed=1
-          fi
-
-          # GITHUB_TOKEN で更新した PR の CI は承認待ちで止まる。run は更新から少し遅れて作られる。
-          for _ in {1..6}; do
-            if [ -n "$mutation" ]; then
-              sleep 10
-              prs=$(list_prs)
+          # まとめて更新すると、1本マージされるたびに残りの CI がすべて走り直すので、
+          # auto-merge を有効にした順に、1本ずつマージまで進める。
+          # 時間内に終わらなかった PR は、次の run が続きから進める。
+          while ((SECONDS < 1800)); do
+            # fork の PR は除く。含めると、外部の人が書いたコードの実行まで承認してしまう。
+            if ! pr=$(gh pr list --base "$BASE" --limit 100 \
+              --json number,headRefOid,isCrossRepository,mergeStateStatus,autoMergeRequest \
+              --jq "map(select(.autoMergeRequest and (.isCrossRepository | not) and (.headRefOid | IN($skip) | not)))
+                | sort_by(.autoMergeRequest.enabledAt)[0] // empty
+                | \"\(.number) \(.headRefOid) \(.mergeStateStatus)\""); then
+              # 一時的なエラーで列を止めない。
+              ((++errors < 8)) || exit 1
+              sleep 15
+              continue
             fi
-            runs=$(gh run list --status action_required --user 'github-actions[bot]' --limit 100 --json databaseId,headSha)
-            ids=$(jq -r --argjson prs "$prs" '.[] | select(.headSha | IN($prs[].headRefOid)) | .databaseId' <<< "$runs")
-            for id in $ids; do
-              echo "Approve run $id"
-              # run を承認するコマンドは gh になく、GraphQL の mutation もない。
-              gh api -X POST "repos/{owner}/{repo}/actions/runs/$id/approve" || failed=1
-            done
-            [ -n "$mutation" ] || break
+            errors=0
+            [ -n "$pr" ] || break
+            read -r number sha state <<< "$pr"
+
+            if [ "$number" != "$current" ]; then
+              echo "PR #$number"
+              current=$number
+              since=$SECONDS
+              active=$SECONDS
+            fi
+
+            reason=
+            case $state in
+              DIRTY | DRAFT) reason=$state ;;
+              # 必須チェックが失敗や実行待ちの PR も、ベースより遅れていれば BLOCKED ではなく BEHIND になる。
+              BEHIND)
+                if ! gh pr update-branch "$number"; then
+                  failed=1
+                  reason="update failed"
+                fi
+                ;;
+              BLOCKED)
+                # GITHUB_TOKEN で更新した PR の CI は承認待ちで止まる。run は更新から少し遅れて作られる。
+                ids=$(gh run list --commit "$sha" --status action_required --user 'github-actions[bot]' --json databaseId --jq '.[].databaseId') || ids=
+                for id in $ids; do
+                  echo "Approve run $id"
+                  # run を承認するコマンドは gh になく、GraphQL の mutation もない。
+                  gh api -X POST "repos/{owner}/{repo}/actions/runs/$id/approve" || failed=1
+                done
+                # gh pr checks は checks の権限が要り、呼び出し側が渡していないので使えない。
+                # この列の run も PR のコミットに付くので除く。含めると、終わるまで自分自身を待ってしまう。
+                runs=$(gh run list --commit "$sha" --json workflowName,status,conclusion --jq '.[]
+                  | select(.workflowName != env.GITHUB_WORKFLOW)
+                  | if .status == "completed" then .conclusion else "busy" end') || runs=
+                case $runs in
+                  *busy*) active=$SECONDS ;;
+                  *failure*) reason="CI failed" ;;
+                esac
+                ;;
+            esac
+
+            # レビュー待ちなど、run が動いていないのに2分マージされない PR は飛ばす。
+            # run が終わらない PR も、15分で飛ばす。
+            if ((SECONDS - active > 120 || SECONDS - since > 900)); then
+              reason=${reason:-"not merged ($state)"}
+            fi
+
+            if [ -n "$reason" ]; then
+              echo "Skip #$number: $reason"
+              skip+=",\"$sha\""
+            else
+              sleep 15
+            fi
           done
 
           exit "$failed"
