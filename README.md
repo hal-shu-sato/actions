@@ -56,9 +56,10 @@ on:
     types: [completed]
   push:
     branches: [main]
-  # GITHUB_TOKEN で有効にした auto-merge のマージでは push で動くワークフローが起動しないので、残った PR を週1回更新する。
+  # GITHUB_TOKEN で有効にした auto-merge のマージでは push で動くワークフローが起動しないので、残った PR を1日1回更新する。
+  # 非公開リポでは、Actions の実行時間を節約するために週1回（17 21 * * 0）にする。
   schedule:
-    - cron: 17 21 * * 0
+    - cron: 17 21 * * *
 
 permissions:
   actions: write
@@ -88,4 +89,4 @@ jobs:
 
 - fork から出された PR は更新しない。
 - 取り込みのコミットが付いた Dependabot の PR は、そのあとコンフリクトしても Dependabot が自動で rebase しない。`@dependabot recreate` とコメントして作り直す。
-- `GITHUB_TOKEN` で auto-merge を有効にした PR がマージされても、`push` で動くワークフローは起動しない。2時間で終わらなかった PR や飛ばした PR は、週1回の `schedule` か、人がマージや push をしたときに更新する。
+- `GITHUB_TOKEN` で auto-merge を有効にした PR がマージされても、`push` で動くワークフローは起動しない。2時間で終わらなかった PR や飛ばした PR は、次の `schedule` か、人がマージや push をしたときに更新する。
