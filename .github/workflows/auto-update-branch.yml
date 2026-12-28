@@ -9,7 +9,7 @@ jobs:
     # fork の PR では GITHUB_TOKEN が読み取り専用になり、更新も承認もできない。
     if: ${{ !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 125
     permissions:
       actions: write
       contents: write
@@ -33,8 +33,9 @@ jobs:
 
           # まとめて更新すると、1本マージされるたびに残りの CI がすべて走り直すので、
           # auto-merge を有効にした順に、1本ずつマージまで進める。
-          # 時間内に終わらなかった PR は、次の run が続きから進める。
-          while ((SECONDS < 1800)); do
+          # 時間内に終わらなかった PR は、次の run が続きから進める。schedule は週1回なので、上限は長めに取る。
+          # 間隔を縮めると、GITHUB_TOKEN の API の上限（1リポで1時間に1,000回）に近づく。1周で REST を3回使う。
+          while ((SECONDS < 7200)); do
             # 処理中の PR を先頭に保つ。飛ばした PR が直って列に戻っても割り込ませず、CI を並行させない。
             # fork の PR は除く。含めると、外部の人が書いたコードの実行まで承認してしまう。
             if ! pr=$(gh pr list --base "$BASE" --limit 100 \
@@ -44,7 +45,7 @@ jobs:
                 | \"\(.number) \(.headRefOid) \(.mergeStateStatus)\""); then
               # 一時的なエラーで列を止めない。
               ((++errors < 8)) || exit 1
-              sleep 15
+              sleep 30
               continue
             fi
             errors=0
@@ -98,7 +99,7 @@ jobs:
               echo "Skip #$number: $reason"
               skip+=",\"$sha\""
             else
-              sleep 15
+              sleep 30
             fi
           done
 
