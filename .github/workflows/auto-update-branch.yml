@@ -27,31 +27,22 @@ jobs:
           failed=0
 
           # fork の PR は除く。含めると、外部の人が書いたコードの実行まで承認してしまう。
-          # fork にベースと同名のブランチがないと compare だけがエラーになるので、gh が失敗しても続ける。
-          # すべて失敗したときは data がなく、jq がエラーで止まる。
           list_prs() {
-            local res
-            res=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f base="$BASE" -f query='
-              query($owner: String!, $repo: String!, $base: String!) {
-                repository(owner: $owner, name: $repo) {
-                  pullRequests(states: OPEN, baseRefName: $base, first: 100) {
-                    nodes {
-                      id
-                      headRefOid
-                      isCrossRepository
-                      mergeable
-                      autoMergeRequest { enabledAt }
-                      headRef { compare(headRef: $base) { aheadBy } }
-                    }
-                  }
-                }
-              }') || true
-            jq '[.data.repository.pullRequests.nodes[] | select(.autoMergeRequest and (.isCrossRepository | not))]' <<< "$res"
+            gh pr list --base "$BASE" --limit 100 \
+              --json id,headRefOid,isCrossRepository,mergeStateStatus,autoMergeRequest \
+              --jq '[.[] | select(.autoMergeRequest and (.isCrossRepository | not))]'
           }
 
-          prs=$(list_prs)
+          # ベースが進んだ直後は、GitHub が計算を終えるまで mergeStateStatus が UNKNOWN になる。
+          for _ in {1..6}; do
+            prs=$(list_prs)
+            jq -e 'any(.[]; .mergeStateStatus == "UNKNOWN")' <<< "$prs" > /dev/null || break
+            sleep 5
+          done
+
+          # gh pr update-branch は1回に1本しか更新できないので、1つの mutation にまとめる。
           mutation=$(jq -r '
-            map(select(.headRef.compare.aheadBy > 0 and .mergeable != "CONFLICTING"))
+            map(select(.mergeStateStatus == "BEHIND"))
             | to_entries
             | map("p\(.key): updatePullRequestBranch(input: { pullRequestId: \"\(.value.id)\", expectedHeadOid: \"\(.value.headRefOid)\" }) { pullRequest { url } }")
             | if length > 0 then "mutation { \(join(" ")) }" else "" end' <<< "$prs")
@@ -65,10 +56,11 @@ jobs:
               sleep 10
               prs=$(list_prs)
             fi
-            runs=$(gh api "repos/{owner}/{repo}/actions/runs?status=action_required&actor=github-actions%5Bbot%5D&per_page=100")
-            ids=$(jq -r --argjson prs "$prs" '.workflow_runs[] | select(.head_sha | IN($prs[].headRefOid)) | .id' <<< "$runs")
+            runs=$(gh run list --status action_required --user 'github-actions[bot]' --limit 100 --json databaseId,headSha)
+            ids=$(jq -r --argjson prs "$prs" '.[] | select(.headSha | IN($prs[].headRefOid)) | .databaseId' <<< "$runs")
             for id in $ids; do
               echo "Approve run $id"
+              # run を承認するコマンドは gh になく、GraphQL の mutation もない。
               gh api -X POST "repos/{owner}/{repo}/actions/runs/$id/approve" || failed=1
             done
             [ -n "$mutation" ] || break
