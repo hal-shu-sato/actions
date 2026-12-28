@@ -41,7 +41,7 @@ Next.js 以外（Vite の SPA や Workers）でも使える。`start` に起動�
 
 ## auto-update-branch
 
-`auto-update-branch.yml` は、auto-merge を有効にした PR に、ベースブランチの最新のコミットを自動で取り込む共有ワークフロー。ルールセットで「Require branches to be up to date before merging」を有効にしたリポで使う。取り込みには PR の画面の「Update branch」と同じ機能を使い、GraphQL の `updatePullRequestBranch` で呼び出す。
+`auto-update-branch.yml` は、auto-merge を有効にした PR に、有効にした順に1本ずつ、ベースブランチの最新のコミットを取り込む共有ワークフロー。ルールセットで「Require branches to be up to date before merging」を有効にしたリポで使う。取り込みには PR の画面の「Update branch」と同じ機能を使い、`gh pr update-branch` で呼び出す。
 
 ```yaml
 name: Auto-update branches
@@ -56,9 +56,9 @@ on:
     types: [completed]
   push:
     branches: [main]
-  # GITHUB_TOKEN で有効にした auto-merge のマージでは push で動くワークフローが起動しないので、残った PR を1日1回更新する。
+  # GITHUB_TOKEN で有効にした auto-merge のマージでは push で動くワークフローが起動しないので、残った PR を週1回更新する。
   schedule:
-    - cron: 17 21 * * *
+    - cron: 17 21 * * 0
 
 permissions:
   actions: write
@@ -71,12 +71,21 @@ jobs:
     uses: hal-shu-sato/actions/.github/workflows/auto-update-branch.yml@main
 ```
 
+先頭の PR がマージされてから、次の PR に取り込む。全部の PR に一度に取り込むと、1本マージされるたびに残りの CI がすべて走り直すため。次のどれかに当たる PR は飛ばして先に進み、同じ実行の間に修正が push されるか、ワークフローが次に起動したときに、また試す。実行が終わったあとに直したときは、auto-merge を入れ直すと起動する。
+
+- コンフリクトしている PR と、draft の PR
+- 取り込みか CI に失敗した PR
+- レビュー待ちなど、GitHub Actions の run が動いていないのに2分たってもマージされない PR
+- 15分たっても CI が終わらない PR
+
+マージを待つ間もワークフローは動き続けるので、その分の実行時間を使う。1回の実行は2時間までで、残った PR は次に起動したときに進める。
+
 `GITHUB_TOKEN` で取り込むと、CI の run は承認待ちで止まる。そのため、このワークフローは run の承認も行う。承認するのは、auto-merge が有効な同じリポの PR で、`github-actions[bot]` が起こした run だけ。
 
 必須チェックのワークフローはどれも `pull_request` で起動するようにしておく。`push` だけで起動するワークフローは `GITHUB_TOKEN` での更新では起動しないので、PR がチェック待ちのまま止まる。
 
 次の場合は自動で更新されないか、更新が遅れる。
 
-- fork から出された PR と、コンフリクトしている PR は更新しない。
+- fork から出された PR は更新しない。
 - 取り込みのコミットが付いた Dependabot の PR は、そのあとコンフリクトしても Dependabot が自動で rebase しない。`@dependabot recreate` とコメントして作り直す。
-- `GITHUB_TOKEN` で auto-merge を有効にした PR がマージされても、`push` で動くワークフローは起動しない。残った PR は次の `schedule` か、人がマージや push をしたときに更新する。
+- `GITHUB_TOKEN` で auto-merge を有効にした PR がマージされても、`push` で動くワークフローは起動しない。2時間で終わらなかった PR や飛ばした PR は、週1回の `schedule` か、人がマージや push をしたときに更新する。
