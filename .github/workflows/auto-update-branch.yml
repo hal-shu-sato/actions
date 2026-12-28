@@ -64,6 +64,8 @@ jobs:
               DIRTY | DRAFT) reason=$state ;;
               # 必須チェックが失敗や実行待ちの PR も、ベースより遅れていれば BLOCKED ではなく BEHIND になる。
               BEHIND)
+                # 終わり際に更新すると、CI を承認する前に時間が切れ、次の run まで止まる。
+                ((SECONDS < 7000)) || break
                 if ! gh pr update-branch "$number"; then
                   failed=1
                   reason="update failed"
