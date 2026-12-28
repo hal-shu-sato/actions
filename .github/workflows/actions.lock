@@ -3,6 +3,7 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/auto-update-branch.yml': []
     '.github/workflows/dependabot.yml':
         - 'dependabot/fetch-metadata@v3.1.0'
 dependencies:
