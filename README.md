@@ -38,3 +38,45 @@ Next.js 以外（Vite の SPA や Workers）でも使える。`start` に起動�
 - 事前描画されない動的ルート。`paths` に足さないと開かない
 
 呼ぶ側の actions.lock は、`@main` をその時点のコミットに固定する。action を直したら、各リポで `gh actions-lock --relock` を回す。
+
+## auto-update-branch
+
+`auto-update-branch.yml` は、auto-merge を有効にした PR に、ベースブランチの最新のコミットを自動で取り込む共有ワークフロー。ルールセットで「Require branches to be up to date before merging」を有効にしたリポで使う。取り込みには PR の画面の「Update branch」と同じ機能を使い、GraphQL の `updatePullRequestBranch` で呼び出す。
+
+```yaml
+name: Auto-update branches
+
+on:
+  pull_request:
+    types: [auto_merge_enabled]
+    branches: [main]
+  # Dependabot auto-merge は GITHUB_TOKEN で auto-merge を有効にするので、auto_merge_enabled では起動しない。
+  workflow_run:
+    workflows: [Dependabot auto-merge]
+    types: [completed]
+  push:
+    branches: [main]
+  # GITHUB_TOKEN で有効にした auto-merge のマージでは push で動くワークフローが起動しないので、残った PR を1日1回更新する。
+  schedule:
+    - cron: 17 21 * * *
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    uses: hal-shu-sato/actions/.github/workflows/auto-update-branch.yml@main
+```
+
+`GITHUB_TOKEN` で取り込むと、CI の run は承認待ちで止まる。そのため、このワークフローは run の承認も行う。承認するのは、auto-merge が有効な同じリポの PR で、`github-actions[bot]` が起こした run だけ。
+
+必須チェックのワークフローはどれも `pull_request` で起動するようにしておく。`push` だけで起動するワークフローは `GITHUB_TOKEN` での更新では起動しないので、PR がチェック待ちのまま止まる。
+
+次の場合は自動で更新されないか、更新が遅れる。
+
+- fork から出された PR と、コンフリクトしている PR は更新しない。
+- 取り込みのコミットが付いた Dependabot の PR は、そのあとコンフリクトしても Dependabot が自動で rebase しない。`@dependabot recreate` とコメントして作り直す。
+- `GITHUB_TOKEN` で auto-merge を有効にした PR がマージされても、`push` で動くワークフローは起動しない。残った PR は次の `schedule` か、人がマージや push をしたときに更新する。
