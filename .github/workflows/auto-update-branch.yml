@@ -40,6 +40,8 @@ jobs:
             sleep 5
           done
 
+          # 必須チェックが失敗や実行待ちの PR も、ベースより遅れていれば BLOCKED ではなく BEHIND になるので、
+          # compare で遅れを調べる必要はない。
           # gh pr update-branch は1回に1本しか更新できないので、1つの mutation にまとめる。
           mutation=$(jq -r '
             map(select(.mergeStateStatus == "BEHIND"))
