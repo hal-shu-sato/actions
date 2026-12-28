@@ -28,18 +28,19 @@ jobs:
           # 飛ばす PR は番号でなくコミットで覚える。直して push された PR は、同じ run の中で列に戻る。
           # 最初の "" は jq の IN() を空にしないための値。
           skip='""'
-          current=
+          current=0
           errors=0
 
           # まとめて更新すると、1本マージされるたびに残りの CI がすべて走り直すので、
           # auto-merge を有効にした順に、1本ずつマージまで進める。
           # 時間内に終わらなかった PR は、次の run が続きから進める。
           while ((SECONDS < 1800)); do
+            # 処理中の PR を先頭に保つ。飛ばした PR が直って列に戻っても割り込ませず、CI を並行させない。
             # fork の PR は除く。含めると、外部の人が書いたコードの実行まで承認してしまう。
             if ! pr=$(gh pr list --base "$BASE" --limit 100 \
               --json number,headRefOid,isCrossRepository,mergeStateStatus,autoMergeRequest \
               --jq "map(select(.autoMergeRequest and (.isCrossRepository | not) and (.headRefOid | IN($skip) | not)))
-                | sort_by(.autoMergeRequest.enabledAt)[0] // empty
+                | sort_by(.number != $current, .autoMergeRequest.enabledAt)[0] // empty
                 | \"\(.number) \(.headRefOid) \(.mergeStateStatus)\""); then
               # 一時的なエラーで列を止めない。
               ((++errors < 8)) || exit 1
